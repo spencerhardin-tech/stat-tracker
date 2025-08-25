@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Stat Tracker (Safe Init)</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 20px; }
+    h1 { margin-bottom: 12px; }
+    .teams { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 12px; }
+    @media (max-width: 900px) { .teams { grid-template-columns: 1fr; } }
+    .panel { border: 1px solid #ddd; border-radius: 10px; padding: 12px; }
+    .panel h2 { margin-top: 0; }
+    .player-section, .team-editor { margin-bottom: 20px; }
+    .stat-buttons button, .team-editor button { margin-right: 5px; margin-bottom: 5px; }
+    .box { background:#fafafa; border:1px solid #eee; border-radius:10px; padding:10px; }
+    .team-totals { display: grid; grid-template-columns: repeat(6, minmax(80px,1fr)); gap: 6px; font-size: 14px; }
+    .team-totals div { padding: 6px; border: 1px solid #eee; border-radius: 8px; text-align: center; }
+    .small { font-size: 12px; color:#666; }
+    .hidden { display: none; }
+    button { padding: 6px 10px; }
+  
+    /* === Color Theme (Light) === */
+    :root {
+      --blue: #0096C7;   /* primary / made shots / undo */
+      --green: #8BC53F;  /* assists / rebounds / steals / blocks */
+      --red: #E63946;    /* misses / New Game */
+      --orange: #FFB703; /* turnovers / fouls */
+      --bg: #ffffff;
+      --on-bg: #000000;
+      --surface: #ffffff;
+      --on-surface: #111111;
+      --border: #E5E5E5;
+    }
+    body { background: var(--bg); color: var(--on-bg); }
+    .panel { background: var(--surface); border: 1px solid var(--border); color: var(--on-surface); }
+    button { padding: 6px 10px; border-radius: 6px; cursor: pointer; border: 1px solid transparent; }
+    button.primary { background: var(--blue); color: #fff; }
+    button.success { background: var(--blue); color: #fff; }
+    button.accent  { background: var(--green); color: #fff; }
+    button.danger  { background: var(--red); color: #fff; }
+    button.warn    { background: var(--orange); color: #fff; }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+
+  
+    /* === Outline Buttons: colored border + text, no fill === */
+    .stat-buttons button,
+    button.primary,
+    button.success,
+    button.accent,
+    button.danger,
+    button.warn {
+      background: transparent !important;
+      border-width: 2px !important;
+    }
+    button.primary    { border-color: var(--blue);   color: var(--blue); }
+    button.success    { border-color: var(--blue);   color: var(--blue); }
+    button.accent     { border-color: var(--green);  color: var(--green); }
+    button.danger     { border-color: var(--red);    color: var(--red); }
+    button.warn       { border-color: var(--orange); color: var(--orange); }
+    button:disabled   { opacity: 0.6; }
+
+  
+    /* === Touch Optimizations === */
+    :root { --tap-bg: rgba(0,0,0,0.04); }
+    .stat-buttons { gap: 10px; }
+    .stat-buttons button, button { 
+      touch-action: manipulation; 
+      -webkit-tap-highlight-color: rgba(0,0,0,0.12);
+      -webkit-user-select: none; user-select: none;
+      font-size: 16px;
+      min-height: 44px; 
+      min-width: 56px;
+      padding: 10px 12px;
+    }
+    /* Larger targets on coarse pointers (most touchscreens) */
+    @media (pointer: coarse) {
+      .stat-buttons button, button {
+        min-height: 48px;
+        min-width: 72px;
+        padding: 14px 16px;
+        font-size: 18px;
+      }
+      h3 { font-size: 20px; }
+    }
+    /* Active feedback (subtle tint while pressed) */
+    button.primary:active    { background: rgba(0,150,199,0.12) !important; }
+    button.success:active    { background: rgba(0,150,199,0.12) !important; }
+    button.accent:active     { background: rgba(139,197,63,0.14) !important; }
+    button.danger:active     { background: rgba(230,57,70,0.12) !important; }
+    button.warn:active       { background: rgba(255,183,3,0.12) !important; }
+    /* Make panels a tad more separated for fingers */
+    .panel { margin-bottom: 12px; }
+
+  </style>
+</head>
+<body>
+  <h1>DLBA Stats</h1>
+
+  <label for="team1">Team 1:</label>
+  <select id="team1" onchange="loadTeamPlayers(1)"></select>
+
+  <label for="team2">Team 2:</label>
+  <select id="team2" onchange="loadTeamPlayers(2)"></select>
+
+  <button onclick="toggleStats()">Show/Hide Box Score</button>
+  <button id="undoBtn" class="primary" onclick="undo()">Undo last</button>
+  <button id="newGameBtn" class="danger" onclick="newGame()">New Game</button>
+
+  <div class="teams">
+    <div class="panel">
+      <h2 id="team1-title">Team 1</h2>
+      <div class="box team-totals" id="team1-totals"></div>
+      <div id="player-sections-1"></div>
+    </div>
+    <div class="panel">
+      <h2 id="team2-title">Team 2</h2>
+      <div class="box team-totals" id="team2-totals"></div>
+      <div id="player-sections-2"></div>
+    </div>
+  </div>
+
+  <div id="stats" class="hidden panel"></div>
+
+  <div class="team-editor panel" style="margin-top:20px;">
+    <h2>Edit Teams</h2>
+    <label for="editTeam">Select Team:</label>
+    <select id="editTeam" onchange="showTeamPlayers()"></select>
+
+    <h3>Players:</h3>
+    <ul id="teamPlayerList"></ul>
+
+    <input type="text" id="newPlayerName" placeholder="New Player Name" onkeydown="if(event.key==='Enter') addPlayerToTeam()" />
+    <button onclick="addPlayerToTeam()">Add Player</button>
+    <br><br>
+    <input type="text" id="removePlayerName" placeholder="Remove Player Name" onkeydown="if(event.key==='Enter') removePlayerFromTeam()" />
+    <button onclick="removePlayerFromTeam()">Remove Player</button>
+
+    <h3>Manage Teams:</h3>
+    <input type="text" id="newTeamName" placeholder="New Team Name" onkeydown="if(event.key==='Enter') addTeam()" />
+    <button onclick="addTeam()">Add Team</button>
+    <br><br>
+    <input type="text" id="renameTeamName" placeholder="Rename Selected Team To..." onkeydown="if(event.key==='Enter') renameTeam()" />
+    <button onclick="renameTeam()">Rename Selected Team</button>
+    <br><br>
+    <button onclick="removeTeam()">Remove Selected Team</button>
+  </div>
+
+  <script>
+    // ===== AUTOSAVE ENABLED VERSION =====
+    const teams = {
+      Lions: ["Alice", "Bob", "Carl"],
+      Tigers: ["Dina", "Evan", "Fay"]
+    };
+    const stats = {};
+    const __lastTap = {};
+    const history = [];
+
+    const $ = (id) => document.getElementById(id);
+    const pKey = (team, player) => `${team}::${player}`;
+
+    // ===== AUTOSAVE FUNCTIONS =====
+    function saveState() {
+      try {
+        localStorage.setItem('statTrackerTeams', JSON.stringify(teams));
+        localStorage.setItem('statTrackerStats', JSON.stringify(stats));
+      } catch(e) { console.error("Save error:", e); }
+    }
+    function loadState() {
+      try {
+        const t = localStorage.getItem('statTrackerTeams');
+        const s = localStorage.getItem('statTrackerStats');
+        if (t) {
+          const parsedTeams = JSON.parse(t);
+          if (parsedTeams && typeof parsedTeams === 'object') {
+            for (const k in teams) delete teams[k];
+            Object.assign(teams, parsedTeams);
+          }
+        }
+        if (s) {
+          const parsedStats = JSON.parse(s);
+          if (parsedStats && typeof parsedStats === 'object') {
+            for (const k in stats) delete stats[k];
+            Object.assign(stats, parsedStats);
+          }
+        }
+      } catch(e) { console.error("Load error:", e); }
+    }
+
+    // Load saved state before anything else
+    loadState();
+
+    function ensurePlayer(team, player) {
+      const k = pKey(team, player);
+      if (!stats[k]) {
+        stats[k] = { made2:0, missed2:0, made3:0, missed3:0, ftMade:0, ftMiss:0,
+                     assist:0, steal:0, rebound:0, block:0, turnover:0, foul:0 };
+      }
+      return k;
+    }
+    const points = s => s.made2*2 + s.made3*3 + s.ftMade;
+    const att2 = s => s.made2 + s.missed2;
+    const att3 = s => s.made3 + s.missed3;
+    const attFT = s => s.ftMade + s.ftMiss;
+    const pct = (m,a) => a ? Math.round((m/a)*100)+'%' : '—';
+
+    function safeSeedIfEmpty() {
+      if (!teams || typeof teams !== 'object' || Object.keys(teams).length === 0) {
+        teams["Lions"] = ["Alice","Bob","Carl"];
+        teams["Tigers"] = ["Dina","Evan","Fay"];
+      }
+    }
+
+    function initSelectors() {
+      safeSeedIfEmpty();
+      ["team1","team2","editTeam"].forEach(id => {
+        const dd = $(id);
+        dd.innerHTML = "";
+        Object.keys(teams).forEach(team => {
+          const opt = document.createElement("option");
+          opt.value = team; opt.textContent = team;
+          dd.appendChild(opt);
+        });
+      });
+      const keys = Object.keys(teams);
+      $("team1").value = keys[0] || "";
+      $("team2").value = keys[1] || keys[0] || "";
+      $("editTeam").value = keys[0] || "";
+    }
+
+    function loadTeamPlayers(n) {
+      const teamName = $("team"+n).value;
+      $("team"+n+"-title").textContent = teamName || ("Team "+n);
+      const container = $("player-sections-"+n);
+      container.innerHTML = "";
+      (teams[teamName]||[]).forEach(player => {
+        ensurePlayer(teamName, player);
+        const key = btoa(pKey(teamName, player)).replace(/=/g,"");
+        const div = document.createElement("div");
+        div.className = "player-section";
+        div.innerHTML = `
+          <h3>${player}</h3>
+          <div class="stat-buttons">
+            <button class="success" onclick="increment('${teamName}','${player}','made2')">+2</button>
+            <button class="danger"  onclick="increment('${teamName}','${player}','missed2')">2 Miss</button>
+            <button class="success" onclick="increment('${teamName}','${player}','made3')">+3</button>
+            <button class="danger"  onclick="increment('${teamName}','${player}','missed3')">3 Miss</button>
+            <button class="success" onclick="increment('${teamName}','${player}','ftMade')">FT</button>
+            <button class="danger"  onclick="increment('${teamName}','${player}','ftMiss')">FT Miss</button>
+            <button class="accent"  onclick="increment('${teamName}','${player}','assist')">AST</button>
+            <button class="accent"  onclick="increment('${teamName}','${player}','rebound')">REB</button>
+            <button class="accent"  onclick="increment('${teamName}','${player}','steal')">STL</button>
+            <button class="accent"  onclick="increment('${teamName}','${player}','block')">BLK</button>
+            <button class="warn"    onclick="increment('${teamName}','${player}','turnover')">TOV</button>
+            <button class="warn"    onclick="increment('${teamName}','${player}','foul')">Foul</button>
+          </div>
+          <div class="small" id="line-${key}"></div>
+        `;
+        container.appendChild(div);
+        updatePlayerLine(teamName, player);
+      });
+      updateTeamTotals(n);
+    }
+
+    function updatePlayerLine(team, player) {
+      const k = pKey(team, player);
+      const key = btoa(k).replace(/=/g,"");
+      const s = stats[k] || {};
+      const line = $("line-"+key);
+      if (!line) return;
+      line.textContent =
+        points(s)+" PTS | " +
+        "2FG "+(s.made2||0)+"/"+(att2(s)||0)+" ("+pct(s.made2||0, att2(s)||0)+") · " +
+        "3FG "+(s.made3||0)+"/"+(att3(s)||0)+" ("+pct(s.made3||0, att3(s)||0)+") · " +
+        "FT "+(s.ftMade||0)+"/"+(attFT(s)||0)+" ("+pct(s.ftMade||0, attFT(s)||0)+") · " +
+        "REB "+(s.rebound||0)+" · AST "+(s.assist||0)+" · STL "+(s.steal||0)+" · BLK "+(s.block||0)+" · TOV "+(s.turnover||0)+" · Foul "+(s.foul||0);
+    }
+
+    function updateTeamTotals(n) {
+      const teamName = $("team"+n).value;
+      let sum = { pts:0, m2:0, a2:0, m3:0, a3:0, mft:0, aft:0, reb:0, ast:0 };
+      (teams[teamName]||[]).forEach(p => {
+        const s = stats[pKey(teamName,p)] || {};
+        sum.pts += points(s);
+        sum.m2 += s.made2||0; sum.a2 += (s.made2||0)+(s.missed2||0);
+        sum.m3 += s.made3||0; sum.a3 += (s.made3||0)+(s.missed3||0);
+        sum.mft += s.ftMade||0; sum.aft += (s.ftMade||0)+(s.ftMiss||0);
+        sum.reb += s.rebound||0; sum.ast += s.assist||0;
+      });
+      $("team"+n+"-totals").innerHTML = `
+        <div><strong>PTS</strong><br>${sum.pts}</div>
+        <div><strong>2FG</strong><br>${sum.m2}/${sum.a2} (${pct(sum.m2, sum.a2)})</div>
+        <div><strong>3FG</strong><br>${sum.m3}/${sum.a3} (${pct(sum.m3, sum.a3)})</div>
+        <div><strong>FT</strong><br>${sum.mft}/${sum.aft} (${pct(sum.mft, sum.aft)})</div>
+        <div><strong>REB</strong><br>${sum.reb}</div>
+        <div><strong>AST</strong><br>${sum.ast}</div>
+      `;
+    }
+
+    function increment(team, player, stat) {
+      const k = ensurePlayer(team, player);
+      const tapKey = team+'|'+player+'|'+stat;
+      const now = Date.now();
+      if (__lastTap[tapKey] && (now - __lastTap[tapKey]) < 220) { return; }
+      __lastTap[tapKey] = now;
+      stats[k][stat]++;
+      history.push({type:'increment', team, player, stat});
+      updatePlayerLine(team, player);
+      updateTeamTotals(1);
+      updateTeamTotals(2);
+      syncUndoButton();
+      saveState();
+    }
+
+    function undo() {
+      if (!history.length) return;
+      const last = history.pop();
+      if (last.type === 'increment') {
+        const k = pKey(last.team, last.player);
+        if (stats[k] && stats[k][last.stat] > 0) {
+          stats[k][last.stat]--;
+        }
+        updatePlayerLine(last.team, last.player);
+      } else if (last.type === 'newgame') {
+        if (last.prevStats) {
+          for (const k of Object.keys(stats)) delete stats[k];
+          Object.assign(stats, last.prevStats);
+        }
+        loadTeamPlayers(1);
+        loadTeamPlayers(2);
+      }
+      updateTeamTotals(1);
+      updateTeamTotals(2);
+      syncUndoButton();
+      saveState();
+    }
+
+    function newGame() {
+      const snapshot = JSON.parse(JSON.stringify(stats));
+      history.push({ type: 'newgame', prevStats: snapshot });
+      for (const k of Object.keys(stats)) delete stats[k];
+      loadTeamPlayers(1);
+      loadTeamPlayers(2);
+      syncUndoButton();
+      saveState();
+    }
+
+    function syncUndoButton() {
+      const btn = $("undoBtn");
+      if (btn) btn.disabled = history.length === 0;
+    }
+
+    function showTeamPlayers() {
+      const team = $("editTeam").value;
+      const ul = $("teamPlayerList");
+      ul.innerHTML = "";
+      (teams[team]||[]).forEach(player => {
+        const li = document.createElement("li");
+        li.textContent = player;
+        ul.appendChild(li);
+      });
+    }
+
+    function addPlayerToTeam() {
+      const team = $("editTeam").value;
+      const newPlayer = $("newPlayerName").value.trim();
+      if (newPlayer && (!teams[team] || !teams[team].includes(newPlayer))) {
+        if (!teams[team]) teams[team] = [];
+        teams[team].push(newPlayer);
+        $("newPlayerName").value = "";
+        showTeamPlayers();
+        if ($("team1").value === team) loadTeamPlayers(1);
+        if ($("team2").value === team) loadTeamPlayers(2);
+        saveState();
+      }
+    }
+
+    function removePlayerFromTeam() {
+      const team = $("editTeam").value;
+      const removePlayer = $("removePlayerName").value.trim();
+      if (!teams[team]) return;
+      const index = teams[team].indexOf(removePlayer);
+      if (index !== -1) {
+        teams[team].splice(index, 1);
+        delete stats[pKey(team, removePlayer)];
+        $("removePlayerName").value = "";
+        showTeamPlayers();
+        if ($("team1").value === team) loadTeamPlayers(1);
+        if ($("team2").value === team) loadTeamPlayers(2);
+        saveState();
+      }
+    }
+
+    function addTeam() {
+      const newTeam = $("newTeamName").value.trim();
+      if (!newTeam) { alert("Please enter a team name."); return; }
+      if (teams[newTeam]) { alert("That team already exists."); return; }
+      teams[newTeam] = [];
+      $("newTeamName").value = "";
+      initSelectors();
+      loadTeamPlayers(1);
+      loadTeamPlayers(2);
+      $("editTeam").value = newTeam;
+      showTeamPlayers();
+      saveState();
+    }
+
+    function renameTeam() {
+      const oldTeam = $("editTeam").value;
+      const newTeam = $("renameTeamName").value.trim();
+      if (!newTeam) return;
+      if (teams[newTeam]) { alert("That name is already used."); return; }
+      teams[newTeam] = teams[oldTeam] || [];
+      delete teams[oldTeam];
+      const keys = Object.keys(stats);
+      keys.forEach(k => {
+        if (k.startsWith(oldTeam + '::')) {
+          const player = k.split('::')[1];
+          stats[newTeam + '::' + player] = stats[k];
+          delete stats[k];
+        }
+      });
+      $("renameTeamName").value = "";
+      initSelectors();
+      loadTeamPlayers(1);
+      loadTeamPlayers(2);
+      $("editTeam").value = newTeam;
+      showTeamPlayers();
+      saveState();
+    }
+
+    function removeTeam() {
+      const team = $("editTeam").value;
+      if (team && confirm(`Are you sure you want to delete team ${team}?`)) {
+        delete teams[team];
+        Object.keys(stats).forEach(k => { if (k.startsWith(team+'::')) delete stats[k]; });
+        initSelectors();
+        loadTeamPlayers(1);
+        loadTeamPlayers(2);
+        showTeamPlayers();
+        saveState();
+      }
+    }
+
+    function init() {
+      try {
+        initSelectors();
+        loadTeamPlayers(1);
+        loadTeamPlayers(2);
+        showTeamPlayers();
+        syncUndoButton();
+      } catch (e) {
+        alert("Init error: " + e.message);
+        console.error(e);
+      }
+    }
+
+    document.addEventListener("DOMContentLoaded", init);
+</script>
+</body>
+</html>
